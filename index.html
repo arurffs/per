@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Шахматы от Perplexity</title>
+    <link rel="stylesheet" href="https://unpkg.com/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.css">
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="https://unpkg.com/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.2/chess.min.js"></script>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&display=swap">
+    <style>
+        body { 
+            font-family: 'Roboto', Arial, sans-serif; 
+            text-align: center; 
+            background: linear-gradient(135deg, #f0d9b5, #b58863); 
+            margin: 0; 
+            padding: 20px;
+        }
+        h1 { color: #333; margin-bottom: 10px; }
+        #game-container { max-width: 900px; margin: 0 auto; }
+        #board { width: 500px; height: 500px; margin: 20px auto; border: 5px solid #8b4513; border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
+        #moves { margin: 20px auto; width: 700px; text-align: left; background: white; padding: 15px; border-radius: 8px; box-shadow: 0 5px 15px rgba(0,0,0,0.2); height: 120px; overflow-y: auto; font-family: monospace; font-size: 14px; }
+        button { 
+            margin: 5px; 
+            padding: 10px 20px; 
+            font-size: 14px; 
+            background: #4CAF50; 
+            color: white; 
+            border: none; 
+            border-radius: 20px; 
+            cursor: pointer; 
+            box-shadow: 0 3px 8px rgba(0,0,0,0.2);
+            transition: all 0.3s;
+        }
+        button:hover:not(:disabled) { background: #45a049; transform: translateY(-1px); }
+        button:disabled { background: #ccc; cursor: not-allowed; transform: none; }
+        #controls { margin: 20px 0; }
+        .mode-btn { background: #2196F3; margin: 5px; }
+        .mode-btn.active { background: #FF5722 !important; }
+        #status { font-size: 20px; font-weight: bold; color: #333; margin: 15px 0; }
+        #timer { display: flex; justify-content: center; gap: 50px; margin: 15px 0; }
+        .timer { 
+            font-size: 24px; 
+            font-weight: bold; 
+            min-width: 120px; 
+            padding: 10px; 
+            border-radius: 10px; 
+            border: 3px solid;
+        }
+        .white-timer { background: #fff; color: #333; border-color: #ddd; }
+        .black-timer.active { background: #ffeb3b; color: #333; border-color: #f57c00; animation: pulse 1s infinite; }
+        .white-timer.active { background: #ffeb3b; color: #333; border-color: #f57c00; animation: pulse 1s infinite; }
+        @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(245,124,0,0.7); } 70% { box-shadow: 0 0 0 10px rgba(245,124,0,0); } 100% { box-shadow: 0 0 0 0 rgba(245,124,0,0); } }
+        .time-up { background: #f44336 !important; color: white !important; border-color: #d32f2f !important; animation: none !important; }
+        select { padding: 8px; font-size: 16px; border-radius: 5px; margin: 0 10px; }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <h1>♔ Шахматы от Perplexity ♛</h1>
+        <div id="status">Выберите режим игры</div>
+        
+        <div id="timers">
+            <div id="timer">
+                <div id="whiteTime" class="timer white-timer">10:00</div>
+                <div id="blackTime" class="timer white-timer">10:00</div>
+            </div>
+        </div>
+        
+        <div id="board"></div>
+        
+        <div id="controls">
+            <button id="mode2p" class="mode-btn active">Режим 2 игрока</button>
+            <button id="modeBot" class="mode-btn">Режим с ботом</button>
+            <select id="difficulty" style="display:none;">
+                <option value="1">Легко</option>
+                <option value="2">Средне</option>
+                <option value="3" selected>Сложно</option>
+                <option value="4">Эксперт</option>
+            </select>
+            <button id="startBtn">Новая игра (10 мин)</button>
+            <button id="undoBtn">Назад</button>
+            <button id="flipBtn">Перевернуть</button>
+        </div>
+        
+        <div id="moves">История ходов: </div>
+    </div>
+
+    <script>
+        var board = null;
+        var game = new Chess();
+        var $status = $('#status');
+        var gameActive = false;
+        var gameMode = '2p';  // '2p' или 'bot'
+        var whiteTime = 600;  // 10 минут в секундах
+        var blackTime = 600;
+        var currentTimer = null;
+        var timerInterval = null;
+
+        // Таймеры
+        function updateTimer() {
+            if (!gameActive) return;
+            
+            if (game.turn() === 'w') {
+                $('#blackTime').removeClass('active');
+                $('#whiteTime').addClass('active');
+            } else {
+                $('#whiteTime').removeClass('active');
+                $('#blackTime').addClass('active');
+            }
+            
+            $('#whiteTime').text(formatTime(whiteTime));
+            $('#blackTime').text(formatTime(blackTime));
+        }
+
+        function formatTime(seconds) {
+            const mins = Math.floor(seconds / 60);
+            const secs = seconds % 60;
+            return `${mins}:${secs.toString().padStart(2, '0')}`;
+        }
+
+        function startTimer() {
+            if (timerInterval) clearInterval(timerInterval);
+            timerInterval = setInterval(() => {
+                if (!gameActive) return;
+                
+                if (game.turn() === 'w') {
+                    whiteTime--;
+                    if (whiteTime <= 0) {
+                        endGame('white_time_up');
+                        return;
+                    }
+                } else {
+                    blackTime--;
+                    if (blackTime <= 0) {
+                        endGame('black_time_up');
+                        return;
+                    }
+                }
+                updateTimer();
+            }, 1000);
+        }
+
+        function endGame(reason) {
+            clearInterval(timerInterval);
+            gameActive = false;
+            $('.timer').removeClass('active');
+            
+            if (reason === 'white_time_up') {
+                $status.html('<span style="color:green">Время белых вышло! Победили чёрные! ⏰</span>');
+            } else if (reason === 'black_time_up') {
+                $status.html('<span style="color:green">Время чёрных вышло! Победили белые! ⏰</span>');
+            }
+        }
+
+        // Minimax AI (упрощённый для бота)
+        function getBestMove(depth) {
+            const possibleMoves = game.moves();
+            let bestMove = possibleMoves[0];
+            let bestValue = -99999;
+            
+            for (let i = 0; i < possibleMoves.length; i++) {
+                const tempGame = new Chess(game.fen());
+                tempGame.move(possibleMoves[i]);
+                const value = evaluateBoard(tempGame.board());
+                if (value > bestValue) {
+                    bestValue = value;
+                    bestMove = possibleMoves[i];
+                }
+            }
+            return bestMove;
+        }
+
+        function evaluateBoard(board) {
+            const pieceValue = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000 };
+            let total = 0;
+            for (let i = 0; i < 8; i++) {
+                for (let j = 0; j < 8; j++) {
+                    const piece = board[i][j];
+                    if (piece) {
+                        const value = pieceValue[piece.type];
+                        total += piece.color === 'w' ? value : -value;
+                    }
+                }
+            }
+            return total;
+        }
+
+        // Инициализация доски
+        var config = {
+            draggable: true,
+            position: 'start',
+            orientation: 'white',
+            onDragStart: onDragStart,
+            onDrop: onDrop,
+            onSnapEnd: onSnapEnd,
+            pieceTheme: 'https://chessboardjs.com/img/chesspieces/wikipedia/{piece}.png'
+        };
+        board = Chessboard('board', config);
+
+        function onDragStart(source, piece) {
+            if (!gameActive || game.game_over()) return false;
+            if (gameMode === '2p') return;  // Всегда разрешено в 2p
+            
+            // В режиме бота только белые ходят
+            if (game.turn() !== 'w' || piece.search(/^b/) !== -1) {
+                return false;
+            }
+        }
+
+        function onDrop(source, target) {
+            const move = game.move({ from: source, to: target, promotion: 'q' });
+            if (move === null) return 'snapback';
+
+            updateStatus();
+            updateMoves();
+            
+            if (gameMode === 'bot' && game.turn() === 'b') {
+                setTimeout(() => {
+                    const bestMove = getBestMove(3);
+                    game.move(bestMove);
+                    board.position(game.fen());
+                    updateStatus();
+                    updateMoves();
+                }, 500);
+            }
+        }
+
+        function onSnapEnd() {
+            board.position(game.fen());
+        }
+
+        function updateStatus() {
+            if (game.game_over()) {
+                let status = '';
+                if (game.in_checkmate()) {
+                    status = `Мат! ${game.turn() === 'w' ? 'Чёрные' : 'Белые'} победили! ♟️`;
+                } else {
+                    status = 'Ничья! 🤝';
+                }
+                $status.html(`<span style="color:${game.in_checkmate() ? (game.turn() === 'w' ? 'green' : 'red') : 'orange'}">${status}</span>`);
+                return;
+            }
+            
+            const color = game.turn() === 'w' ? 'Белые' : 'Чёрные';
+            $status.html(`${color} ходят`);
+        }
+
+        function updateMoves() {
+            const history = game.history({ verbose: false });
+            $('#moves').html('История ходов: ' + (history.length ? history.join(' ') : '—'));
+        }
+
+        // Кнопки
+        $('#mode2p').on('click', function() {
+            gameMode = '2p';
+            $(this).addClass('active');
+            $('#modeBot').removeClass('active');
+            $('#difficulty').hide();
+            $('#startBtn').text('Новая игра (2 игрока)');
+        });
+
+        $('#modeBot').on('click', function() {
+            gameMode = 'bot';
+            $(this).addClass('active');
+            $('#mode2p').removeClass('active');
+            $('#difficulty').show();
+            $('#startBtn').text('Новая игра (с ботом)');
+        });
+
+        $('#startBtn').on('click', function() {
+            game.reset();
+            whiteTime = 600;
+            blackTime = 600;
+            gameActive = true;
+            gameMode = $('#mode2p').hasClass('active') ? '2p' : 'bot';
+            board.start();
+            updateTimer();
+            startTimer();
+            updateStatus();
+            updateMoves();
+        });
+
+        $('#undoBtn').on('click', function() {
+            if (game.history().length === 0) return;
+            game.undo();
+            if (game.history().length > 0) game.undo();
+            board.position(game.fen());
+            updateStatus();
+            updateMoves();
+        });
+
+        $('#flipBtn').on('click', function() {
+            board.flip();
+        });
+    </script>
+</body>
+</html>
